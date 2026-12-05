@@ -17,9 +17,39 @@
             </div>
         </header>
 
+        <section class="profile-filter" aria-label="Filter by date">
+            <form method="get" action="{{ url_for('profile') }}" class="profile-filter-form">
+                <div class="profile-filter-field">
+                    <label for="filter-from" class="profile-filter-field-label">From</label>
+                    <input type="date" id="filter-from" name="from" value="{{ date_from }}" class="form-input profile-filter-input">
+                </div>
+                <div class="profile-filter-field">
+                    <label for="filter-to" class="profile-filter-field-label">To</label>
+                    <input type="date" id="filter-to" name="to" value="{{ date_to }}" class="form-input profile-filter-input">
+                </div>
+                <div class="profile-filter-actions">
+                    <button type="submit" class="btn-primary">Apply</button>
+                    <a href="{{ url_for('profile') }}" class="btn-ghost">Clear</a>
+                </div>
+            </form>
+
+            <nav class="profile-filter-presets" aria-label="Quick ranges">
+                {% for p in presets %}
+                <a href="{{ url_for('profile', **{'from': p['from'], 'to': p['to']}) }}"
+                   class="profile-filter-pill{% if p.key == active_preset %} profile-filter-pill--active{% endif %}"
+                   {% if p.key == active_preset %}aria-current="true"{% endif %}>{{ p.label }}</a>
+                {% endfor %}
+            </nav>
+
+            {% if filter_error %}
+            <p class="auth-error profile-filter-error" role="alert">{{ filter_error }}</p>
+            {% endif %}
+            <p class="profile-filter-label">{{ range_label }}</p>
+        </section>
+
         <div class="profile-stats">
             <article class="profile-stat profile-stat-primary">
-                <span class="profile-stat-label">Total spent</span>
+                <span class="profile-stat-label">{{ "Spent in range" if filter_active else "Total spent" }}</span>
                 <span class="profile-stat-value">{{ total_spent|inr }}</span>
             </article>
             <article class="profile-stat">
@@ -70,6 +100,12 @@
                     {% endfor %}
                 </ul>
             </section>
+        </div>
+        {% elif has_any %}
+        <div class="profile-empty">
+            <h2 class="profile-empty-title">No expenses in this range</h2>
+            <p class="profile-empty-body">Try a wider date range, or clear the filter to see everything.</p>
+            <a href="{{ url_for('profile') }}" class="btn-ghost">Clear filter</a>
         </div>
         {% else %}
         <div class="profile-empty">

@@ -1,5 +1,6 @@
 import os
 import sqlite3
+from datetime import date, datetime
 
 from flask import Flask, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -10,6 +11,7 @@ from database.queries import (
     get_recent_transactions,
     get_summary_stats,
     get_user_by_id,
+    has_expenses,
 )
 
 app = Flask(__name__)
@@ -24,6 +26,71 @@ with app.app_context():
 @app.template_filter("inr")
 def inr(value):
     return f"₹{value or 0:,.2f}"
+
+
+# ------------------------------------------------------------------ #
+# Date filter helpers                                                 #
+# ------------------------------------------------------------------ #
+
+def _parse_date(value):
+    """Return a ``date`` for a ``YYYY-MM-DD`` string, ``None`` if empty.
+
+    Raises ``ValueError`` for anything else.
+    """
+    value = (value or "").strip()
+    if not value:
+        return None
+    return datetime.strptime(value, "%Y-%m-%d").date()
+
+
+def _months_back(day, n):
+    """First day of the month ``n`` months before ``day``'s month."""
+    index = day.year * 12 + (day.month - 1) - n
+    return date(index // 12, index % 12 + 1, 1)
+
+
+def _resolve_date_range(args):
+    """Read ``from``/``to`` from request args.
+
+    Returns ``(date_from, date_to, error)``. On an invalid date or a reversed
+    range both dates are ``None`` (all time) and ``error`` explains why.
+    """
+    try:
+        date_from = _parse_date(args.get("from"))
+        date_to = _parse_date(args.get("to"))
+    except ValueError:
+        return None, None, "Invalid date — showing all time."
+    if date_from and date_to and date_from > date_to:
+        return None, None, "Start date is after end date — showing all time."
+    return date_from, date_to, None
+
+
+def _preset(key, label, date_from, date_to):
+    return {"key": key, "label": label, "from": date_from, "to": date_to}
+
+
+def _build_presets(today):
+    """Quick ranges for the filter bar; each is inclusive and ends today."""
+    return [
+        _preset("month", "This month", today.replace(day=1), today),
+        _preset("3months", "Last 3 months", _months_back(today, 2), today),
+        _preset("year", "This year", date(today.year, 1, 1), today),
+        _preset("all", "All time", None, None),
+    ]
+
+
+def _format_day(d):
+    return f"{d.day} {d:%b %Y}"
+
+
+def _format_range(date_from, date_to):
+    if date_from and date_to:
+        return f"Showing {_format_day(date_from)} – {_format_day(date_to)}"
+    if date_from:
+        return f"Showing from {_format_day(date_from)}"
+    if date_to:
+        return f"Showing up to {_format_day(date_to)}"
+    return "Showing all time"
 
 
 # ------------------------------------------------------------------ #
@@ -153,15 +220,25 @@ def profile():
     else:
         initials = user["name"][:2].upper()
 
-    recent_expenses = get_recent_transactions(user_id)
+    date_from, date_to, filter_error = _resolve_date_range(request.args)
+    date_range = {"date_from": date_from, "date_to": date_to}
 
-    stats = get_summary_stats(user_id)
+    today = date.today()
+    presets = _build_presets(today)
+    active_preset = next(
+        (p["key"] for p in presets if p["from"] == date_from and p["to"] == date_to),
+        None,
+    )
+
+    recent_expenses = get_recent_transactions(user_id, **date_range)
+
+    stats = get_summary_stats(user_id, month=today.strftime("%Y-%m"), **date_range)
     total_spent = stats["total_spent"]
     month_total = stats["month_total"]
     expense_count = stats["transaction_count"]
     top_category = stats["top_category"]
 
-    categories = get_category_breakdown(user_id)
+    categories = get_category_breakdown(user_id, **date_range)
 
     return render_template(
         "profile.html",
@@ -174,6 +251,14 @@ def profile():
         top_category=top_category,
         categories=categories,
         recent_expenses=recent_expenses,
+        has_any=expense_count > 0 or has_expenses(user_id),
+        date_from=date_from.isoformat() if date_from else "",
+        date_to=date_to.isoformat() if date_to else "",
+        filter_active=bool(date_from or date_to),
+        filter_error=filter_error,
+        presets=presets,
+        active_preset=active_preset,
+        range_label=_format_range(date_from, date_to),
     )
 
 
